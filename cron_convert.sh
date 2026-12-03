@@ -1,3 +1,4 @@
+
 #!/bin/bash
 
 # 从 run.yml 中读取唯一的 cron 表达式
@@ -12,10 +13,16 @@ function get_current_cron {
     return 1
   fi
 
-  cron_str=$(awk '$1 == "-" && $2 == "cron:" {
-    gsub(/\047/, "", $3)
-    print $3
-  }' .github/workflows/run.yml)
+  # 提取完整的五个 cron 字段，而不是只读取 $3
+  cron_str=$(awk '
+    $1 == "-" && $2 == "cron:" {
+      $1 = ""
+      $2 = ""
+      sub(/^[[:space:]]+/, "")
+      gsub(/\047/, "")
+      print
+    }
+  ' .github/workflows/run.yml)
 
   if ! validate_cron "$cron_str"; then
     echo "错误：run.yml 中的 cron 表达式无效：${cron_str}" >&2
@@ -26,7 +33,7 @@ function get_current_cron {
 }
 
 # 校验 cron 表达式
-# 当前脚本只支持：分钟 + 逗号分隔的 UTC 小时 + 每日执行
+# 当前脚本支持：分钟 + 逗号分隔的 UTC 小时 + 每日执行
 function validate_cron {
   local cron_str="$1"
 
@@ -185,7 +192,6 @@ function persist_execute_log {
   local cron_hours
   local os
   local sed_prefix
-  local new_cron
 
   # 先检查原始 cron，避免无效配置继续执行
   current_cron=$(get_current_cron) || return 1
@@ -202,13 +208,8 @@ function persist_execute_log {
     cron_hours=$(hours_except_now "$new_cron_hours")
   fi
 
-  # 生成随机分钟，保留原有随机分钟机制
-  new_cron="$((RANDOM % 59)) ${cron_hours} * * *"
-
-  if ! validate_cron "$new_cron"; then
-    echo "错误：生成的新 cron 表达式无效：${new_cron}" >&2
-    return 1
-  fi
+  # 生成随机分钟，范围 0-58
+  local new_minute=$((RANDOM % 59))
 
   # 修改前记录系统时间及原始 cron
   {
@@ -230,7 +231,7 @@ function persist_execute_log {
 
   # 替换 run.yml 中的 cron
   "${sed_prefix[@]}" -E \
-    "s/(- cron: ')[0-9]+( [^[:space:]]+ \* \* \*')/\1$((RANDOM % 59)) ${cron_hours} * * *'/g" \
+    "s/(- cron: ')[0-9]+( [^[:space:]]+ \* \* \*')/\1${new_minute} ${cron_hours} * * *'/g" \
     .github/workflows/run.yml
 
   # 重新读取并校验修改后的 cron
